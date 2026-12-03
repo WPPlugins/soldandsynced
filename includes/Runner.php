@@ -155,6 +155,18 @@ final class Runner
                     self::failed($a, ChannelError::PERMANENT, "SKU {$sku} is on a variable (or other non-stock) product in your store, so it can't be ended here. Mark it sold by hand.", false);
                     return;
                 }
+                $job = $target !== 'wc' ? SkuJobs::waiting_for($target, $sku) : null;
+                if ($job !== null) {
+                    // an accepted match's SKU fill hasn't landed, so the SKU can't find its listing yet
+                    $listing = (string) $job['remote_id'];
+                    $where = Alerts::name($target);
+                    self::update($id, ['state' => 'skipped', 'last_error' => "{$where} listing {$listing} doesn't have this SKU yet (still being filled in from the match you accepted), so end or lower it there by hand"]);
+                    if (Settings::in_charge()) {
+                        Attention::add('sku_pending', "sku_pending:{$target}:{$listing}:{$a['event_id']}", sprintf("'%s' (SKU %s) sold, but %s listing %s doesn't have that SKU yet: it's filled in after you accepted the match, and that hasn't landed. So it wasn't changed there. End or lower it on %s by hand.", $a['title'] ?: $sku, $sku, $where, $listing, $where), $sku, $target, ['remote_id' => $listing]);
+                    }
+                    self::clear_propagate($target, $sku, $id);
+                    return;
+                }
                 self::update($id, ['state' => 'skipped', 'last_error' => self::not_found($target)]);
                 self::clear_propagate($target, $sku, $id);
                 return;
@@ -960,6 +972,29 @@ final class Runner
         return $n;
     }
 
+    public static function approve_ids(array $ids): int
+    {
+        $n = 0;
+        foreach (array_unique(array_map('intval', $ids)) as $id) {
+            if ($id > 0 && self::approve($id)) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    // lower-case SKU => how many changes wait for it, across every channel
+    public static function waiting_per_sku(): array
+    {
+        global $wpdb;
+        $out = [];
+        foreach ((array) $wpdb->get_results($wpdb->prepare("SELECT sku, COUNT(*) AS n FROM %i WHERE state = 'waiting' GROUP BY sku", Schema::table('actions')), ARRAY_A) as $r) {
+            $k = strtolower((string) $r['sku']);
+            $out[$k] = ($out[$k] ?? 0) + (int) $r['n'];
+        }
+        return $out;
+    }
+
     // every change one sale made that still waits
     public static function approve_sale(int $event_id): int
     {
@@ -974,35 +1009,9 @@ final class Runner
         return $n;
     }
 
-    private const OK_LINKS = 'soldandsynced_ok_links';
     private const OK_PUSHED = 'soldandsynced_ok_pushed';
 
-    // a code for the push's Approve button: one sale, one use, a day. only its hash is kept
-    public static function approve_token(int $event_id): string
-    {
-        $t = bin2hex(random_bytes(16));
-        $links = array_filter((array) get_option(self::OK_LINKS, []), static fn($l): bool => is_array($l) && (int) ($l['exp'] ?? 0) > time());
-        $links[$event_id] = ['hash' => hash('sha256', $t), 'exp' => time() + 86400];
-        update_option(self::OK_LINKS, $links, false);
-        return $t;
-    }
-
-    // what the push's Approve button reaches. -1 when the code is wrong, used, out of date or Review is off
-    public static function approve_by_link(int $event_id, string $token): int
-    {
-        $links = (array) get_option(self::OK_LINKS, []);
-        $l = $links[$event_id] ?? null;
-        if (!Settings::in_review() || !is_array($l) || (int) ($l['exp'] ?? 0) <= time() || !hash_equals((string) ($l['hash'] ?? ''), hash('sha256', $token))) {
-            return -1;
-        }
-        unset($links[$event_id]);
-        update_option(self::OK_LINKS, $links, false);
-        $n = self::approve_sale($event_id);
-        Log::info(sprintf('Approved from a phone notification: %s for sale %d', self::changes($n), $event_id));
-        return $n;
-    }
-
-    // one push per waiting sale once all its changes are worked out, with Approve and Open buttons
+    // one push per waiting sale once all its changes are worked out, with an Open button
     public static function push_waiting(int $limit = 10): void
     {
         global $wpdb;
@@ -1025,7 +1034,7 @@ final class Runner
             }
             $lines = array_map(static fn(array $r): string => Alerts::name((string) $r['target']) . ': ' . ($r['decision'] === 'end' ? 'end it' : sprintf('lower it from %s to %s', $r['before_qty'] ?? '?', $r['after_qty'] ?? '?')), $rows);
             $r = $rows[0];
-            Alerts::review_push($event_id, Alerts::name((string) $r['origin']), (string) $r['order_ref'], (string) ($r['title'] ?: $r['sku']), (string) $r['sku'], $lines, self::approve_token($event_id));
+            Alerts::review_push($event_id, Alerts::name((string) $r['origin']), (string) $r['order_ref'], (string) ($r['title'] ?: $r['sku']), (string) $r['sku'], $lines);
             $pushed[$event_id] = time();
             $sent++;
         }

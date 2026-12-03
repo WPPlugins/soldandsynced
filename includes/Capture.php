@@ -577,7 +577,7 @@ final class Capture
         $order_ref = (string) $order->get_id();
         $et = Schema::table('events');
         $at = Schema::table('actions');
-        $events = (array) $wpdb->get_results($wpdb->prepare("SELECT id, line_ref, sku FROM %i WHERE origin = 'wc' AND order_ref = %s", $et, $order_ref), ARRAY_A);
+        $events = (array) $wpdb->get_results($wpdb->prepare("SELECT id, line_ref, sku, qty FROM %i WHERE origin = 'wc' AND order_ref = %s ORDER BY id", $et, $order_ref), ARRAY_A);
         if (!$events) {
             return;
         }
@@ -587,6 +587,8 @@ final class Capture
             $order->save_meta_data();
         }
         $back = [];
+        $left = []; // event id => units still sold, on a line only partly restocked
+        $lines = [];
         foreach ($events as $e) {
             if (self::copied_from((string) $e['line_ref']) > 0) {
                 continue;
@@ -598,11 +600,30 @@ final class Capture
             }
             $item = $order->get_item($id);
             $back[(int) $e['id']] = $whole || ($item instanceof \WC_Order_Item_Product && (int) $item->get_meta('_restock_refunded_items', true) > 0);
+            $lines[$id][] = $e;
+        }
+        foreach ($whole ? [] : $lines as $id => $line_events) {
+            $item = $order->get_item($id);
+            $restocked = $item instanceof \WC_Order_Item_Product ? (int) $item->get_meta('_restock_refunded_items', true) : 0;
+            if ($restocked <= 0 || $restocked >= (int) $item->get_quantity()) {
+                continue;
+            }
+            // the newest sale on the line gives its units back first, the rest stay sold
+            foreach (array_reverse($line_events) as $e) {
+                $take = min($restocked, (int) $e['qty']);
+                $restocked -= $take;
+                if ((int) $e['qty'] > $take) {
+                    $left[(int) $e['id']] = (int) $e['qty'] - $take;
+                }
+            }
         }
         foreach ($events as $e) {
             $from = self::copied_from((string) $e['line_ref']);
             if ($from > 0) {
                 $back[(int) $e['id']] = $back[$from] ?? $whole; // another listing's copy follows its line
+                if (isset($left[$from])) {
+                    $left[(int) $e['id']] = $left[$from];
+                }
             }
         }
         $seen = [];
@@ -623,8 +644,20 @@ final class Capture
             if (!$back[(int) $e['id']]) {
                 continue;
             }
+            if (isset($left[(int) $e['id']])) {
+                // a change still waiting takes off only what stayed sold
+                $lowered = Lock::with('sku:' . strtolower(trim((string) $e['sku'])), static fn() => $wpdb->query($wpdb->prepare(
+                    "UPDATE %i SET qty_sold = %d, updated_at = %s WHERE event_id = %d AND state IN ('pending', 'retry', 'waiting')",
+                    $at,
+                    $left[(int) $e['id']], gmdate('Y-m-d H:i:s'), (int) $e['id']
+                )), 15);
+                if ($lowered === null) {
+                    Log::warn("store order {$order_ref} was {$to} in part, but SKU {$e['sku']} was busy, so a change still waiting for it may take off the restocked units too", 'wc');
+                }
+                continue;
+            }
             $closed = Lock::with('sku:' . strtolower(trim((string) $e['sku'])), static fn() => $wpdb->query($wpdb->prepare(
-                "UPDATE %i SET state = 'skipped', next_attempt_at = NULL, last_error = %s, updated_at = %s WHERE event_id = %d AND state IN ('pending', 'retry')",
+                "UPDATE %i SET state = 'skipped', next_attempt_at = NULL, last_error = %s, updated_at = %s WHERE event_id = %d AND state IN ('pending', 'retry', 'waiting')",
                 $at,
                 "the order was {$to} before it synced", gmdate('Y-m-d H:i:s'), (int) $e['id']
             )), 15);
@@ -759,6 +792,7 @@ final class Capture
                 unset($all[$channel][$order_ref]);
                 Settings::set('record_failures', array_filter($all));
                 Attention::resolve_key($key);
+                Alerts::clear($key);
             }
             return;
         }
@@ -768,6 +802,10 @@ final class Capture
             $msg = sprintf("%s order %s couldn't be saved %d times in a row (a database error, the log has it), so it hasn't reached your other channels. Check that order's items there by hand. Sold and Synced keeps trying.", Alerts::name($channel), $order_ref, $n);
             if (!Attention::add('record_failed', $key, $msg, null, $channel)) {
                 Attention::reword($key, $msg); // the open item keeps the current count
+            }
+            if (Settings::in_charge()) {
+                // the poll still counts as good, so nothing else mails about a sale that can sell twice
+                Alerts::raise($key, Alerts::name($channel) . ' sale not syncing', $msg, 'urgent', 'record_failed', ['label' => 'See Attention', 'url' => admin_url('admin.php?page=soldandsynced&tab=attention')], false, $key);
             }
         }
     }

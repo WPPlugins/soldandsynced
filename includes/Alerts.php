@@ -296,7 +296,7 @@ final class Alerts
         });
         if ($recovered && is_array($had) && !empty($had['sent'])) {
             $kind = explode(':', $signature)[0];
-            if (in_array($kind, ['auth', 'fetch', 'propagate', 'verify'], true)) {
+            if (in_array($kind, ['auth', 'fetch', 'propagate', 'verify', 'record_failed'], true)) {
                 try {
                     self::deliver('RECOVERED: ' . $had['title'], 'Sold and Synced is working again: ' . self::lower((string) $had['title']) . ' is resolved.', 'default');
                 } catch (\Throwable $e) {
@@ -464,15 +464,14 @@ final class Alerts
         return $took;
     }
 
-    // a waiting sale on the phone: Approve (one use, a day) and Open, as ntfy action buttons
-    public static function review_push(int $event_id, string $origin, string $order_ref, string $title, string $sku, array $lines, string $token): void
+    // Open only: anyone who knows the topic can read it, so the OK needs a login
+    public static function review_push(int $event_id, string $origin, string $order_ref, string $title, string $sku, array $lines): void
     {
         try {
             $push = (string) Settings::get('push_url', '');
             if ($push === '' || !wp_http_validate_url($push)) {
                 return;
             }
-            $approve = add_query_arg(['event' => $event_id, 't' => $token], rest_url(Rest::NS . '/approve'));
             $open = admin_url('admin.php?page=soldandsynced&tab=activity');
             $where = $origin === self::NAMES['wc'] ? 'in your store' : "on {$origin}";
             $body = sprintf("'%s' (SKU %s) sold %s, order %s. Waiting for your OK:\n- %s", $title, $sku, $where, $order_ref, implode("\n- ", $lines));
@@ -481,7 +480,7 @@ final class Alerts
                 'Priority' => 'default',
                 'Tags' => 'soldandsynced',
                 'Click' => $open,
-                'Actions' => "http, Approve, {$approve}, method=POST, clear=true; view, Open, {$open}",
+                'Actions' => "view, Open, {$open}",
             ];
             $r = Http::request('POST', $push, $headers, $body, 10, true);
             $ok = $r['status'] >= 200 && $r['status'] < 300;

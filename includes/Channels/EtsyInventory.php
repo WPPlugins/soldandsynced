@@ -44,14 +44,22 @@ final class EtsyInventory
         if (!$per) {
             return null;
         }
-        $shared = count($per) > 1 && empty($inv['quantity_on_property']);
+        $shared = count($per) > 1 && (empty($inv['quantity_on_property']) || self::count_per_sku($inv));
         return $shared ? max($per) : array_sum($per);
+    }
+
+    // quantity varies only on properties the SKU varies on too, so every product with one SKU repeats one count
+    private static function count_per_sku(array $inv): bool
+    {
+        $qty_on = array_map('intval', (array) ($inv['quantity_on_property'] ?? []));
+        $sku_on = array_map('intval', (array) ($inv['sku_on_property'] ?? []));
+        return $qty_on !== [] && $sku_on !== [] && array_diff($qty_on, $sku_on) === [];
     }
 
     // several products carry the SKU and quantity varies by property, so there's no single count to sync
     public static function shared_separate(array $inv, string $sku): bool
     {
-        if (empty($inv['quantity_on_property'])) {
+        if (empty($inv['quantity_on_property']) || self::count_per_sku($inv)) {
             return false;
         }
         $n = 0;

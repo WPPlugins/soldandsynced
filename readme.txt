@@ -2,9 +2,9 @@
 Contributors: soldandsynced
 Tags: woocommerce, etsy, ebay, inventory, stock sync
 Requires at least: 6.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,7 +19,7 @@ You list the same piece in your store, on Etsy and on eBay. It sells on one of t
 * You pick what happens when the last one sells. Your store keeps it visible as out of stock, or hides it as a draft. Etsy deactivates the listing. eBay ends it, or keeps it at 0 if you've turned on eBay's out-of-stock option.
 * Sold something in person? **Mark sold everywhere** on the Products list takes one off your store, Etsy and eBay.
 * It starts in Preview, so you can watch before it touches anything. Activity shows what it would change for each sale, and nothing changes on its own until you switch to Active. Switch whenever you like, and back again. Linking listings under Matches is a button you press, and it fills in their SKUs right away.
-* Not ready to let it loose? Review is the middle ground: it works out each change and waits for your OK in Activity. Approve them one at a time, a sale at a time or all at once, or tap Approve on your phone's notification (with the free ntfy app), and switch to Active when you trust it.
+* Not ready to let it loose? Review is the middle ground: it works out each change and waits for your OK in Activity. Approve them one at a time, a sale at a time or all at once (your phone's notification, with the free ntfy app, opens Activity), and switch to Active when you trust it.
 * Taking a break on one marketplace? Pause it in Setup. It stays connected and its sales still count everywhere else, but nothing is changed there until you resume.
 * It tells you when something needs a person, with a banner in WordPress, an email and an optional push to your phone. For example, when a channel stops answering or a listing couldn't be ended.
 
@@ -98,6 +98,10 @@ Sold and Synced is a plugin plus a hosted service, and the service is free. The 
 * **Your push URL**, only if you add one (an ntfy.sh topic, for example). Each alert's title and text go there.
 
 == Changelog ==
+
+= 1.0.1 =
+* Security and reliability fixes.
+* In Review, the phone notification now opens Activity to approve, instead of approving from the notification.
 
 = 1.0.0 =
 * First public release.

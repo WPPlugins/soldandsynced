@@ -753,7 +753,7 @@ final class Admin
         self::form_open('settings', 'sns-alerts');
         $s = Settings::all();
         echo '<table class="form-table"><tr><th>Email alerts to</th><td><input type="email" name="alert_email" class="regular-text" value="' . esc_attr((string) $s['alert_email']) . '"></td></tr>';
-        echo '<tr><th>Push URL (optional)</th><td><input type="url" name="push_url" class="regular-text" value="' . esc_attr((string) $s['push_url']) . '" placeholder="https://ntfy.sh/your-topic"><p class="description">An ntfy topic or any URL that accepts a POST. Urgent alerts also go here, and in Review each sale waiting for your OK, with Approve and Open buttons.<br>For alerts on your phone, get the free <a href="https://ntfy.sh/" target="_blank" rel="noopener">ntfy</a> app (Android or iPhone), subscribe to a topic name only you know, and paste https://ntfy.sh/that-name here. No app? Open that address in a browser.</p></td></tr>';
+        echo '<tr><th>Push URL (optional)</th><td><input type="url" name="push_url" class="regular-text" value="' . esc_attr((string) $s['push_url']) . '" placeholder="https://ntfy.sh/your-topic"><p class="description">An ntfy topic or any URL that accepts a POST. Urgent alerts also go here, and in Review each sale waiting for your OK, with a button that opens Activity.<br>For alerts on your phone, get the free <a href="https://ntfy.sh/" target="_blank" rel="noopener">ntfy</a> app (Android or iPhone), subscribe to a topic name only you know, and paste https://ntfy.sh/that-name here. No app? Open that address in a browser.</p></td></tr>';
         $on = SaleNotice::channels();
         echo '<tr><th>Tell me when something sells</th><td>';
         foreach (['ebay' => 'On eBay', 'etsy' => 'On Etsy', 'wc' => 'In the store'] as $ch => $label) {
@@ -890,16 +890,21 @@ final class Admin
             } else {
                 echo '<div class="sns-step-line">' . wp_kses($head, self::KSES) . '</div><div class="sns-step-act sns-actions" style="margin:0">';
                 self::button('connect', 'Reconnect ' . self::chan($more), ['provider' => $more], 'button');
-                if (Settings::paused($more)) {
-                    self::button('pause', 'Resume ' . self::chan($more), ['provider' => $more], 'button button-primary', 'Resume syncing to ' . self::chan($more) . '? Sales from now on change stock there again. What sold while it was paused is not caught up, so check its counts.');
-                } else {
-                    self::button('pause', 'Pause ' . self::chan($more), ['provider' => $more, 'on' => 1], 'button', 'Pause syncing to ' . self::chan($more) . '? It stays connected and its sales still count, but sales elsewhere are not taken off ' . self::chan($more) . ' until you resume.');
-                }
+                self::pause_button($more);
                 self::button('disconnect', 'Disconnect', ['provider' => $more], 'button-link button-link-delete', 'Disconnect ' . self::chan($more) . '? Its login is removed from this site and sales there stop syncing.');
             }
             echo '</div></div>';
         }
         echo '</div>';
+    }
+
+    private static function pause_button(string $p): void
+    {
+        if (Settings::paused($p)) {
+            self::button('pause', 'Resume ' . self::chan($p), ['provider' => $p], 'button button-primary', 'Resume syncing to ' . self::chan($p) . '? Sales from now on change stock there again. What sold while it was paused is not caught up, so check its counts.');
+        } else {
+            self::button('pause', 'Pause ' . self::chan($p), ['provider' => $p, 'on' => 1], 'button', 'Pause syncing to ' . self::chan($p) . '? It stays connected and its sales still count, but sales elsewhere are not taken off ' . self::chan($p) . ' until you resume.');
+        }
     }
 
     private static function account(string $p): string
@@ -993,6 +998,8 @@ final class Admin
             }
             echo '</p>';
             self::button('connect', 'Reconnect ' . $label, ['provider' => $p]);
+            // the steps show while anything needs attention, and a paused one still resumes here
+            self::pause_button($p);
             self::button('disconnect', 'Disconnect', ['provider' => $p], 'button button-link-delete', "Disconnect {$label}? Sales there will stop syncing.");
         } else {
             echo '<p>You\'ll approve access on ' . esc_html($label) . '\'s own site; your password never passes through here.</p>';
@@ -1193,7 +1200,9 @@ final class Admin
             $ids = array_map('intval', array_column($waiting, 'id'));
             $rows = array_values(array_filter($rows, static fn(array $r): bool => !in_array((int) $r['id'], $ids, true)));
             echo '<div class="sns-mode is-review"><span><strong>' . esc_html(Runner::changes(count($waiting))) . ' waiting for your OK.</strong> Approve each below, or all at once. An approved change is made from a fresh look at the listing.</span>';
-            self::button('approve_all', 'Approve all', [], 'button button-primary');
+            // a search or channel filter approves only the changes it shows
+            $narrowed = $q !== '' || $channel !== '';
+            self::button('approve_all', $narrowed ? 'Approve these' : 'Approve all', $narrowed ? ['ids' => implode(',', $ids)] : [], 'button button-primary');
             echo '</div>';
         }
         if ($waiting) {
@@ -1211,7 +1220,8 @@ final class Admin
     // one block per sale: the sale and its item once, then a line for each channel it changed
     private static function activity_table(array $rows, bool $waiting): void
     {
-        $per_sku = $waiting ? array_count_values(array_map('strval', array_column($rows, 'sku'))) : [];
+        // the per-SKU button approves the SKU everywhere, so count every waiting row
+        $per_sku = $waiting ? Runner::waiting_per_sku() : [];
         $sales = [];
         foreach ($rows as $r) {
             $sales[(int) $r['event_id']][] = $r;
@@ -1240,8 +1250,9 @@ final class Admin
                         self::button('approve', 'Approve', ['id' => $r['id']], 'button button-primary button-small');
                         self::button('skip', 'Skip', ['id' => $r['id']], 'button button-small');
                         // only when the SKU has more waiting than this sale's own lines
-                        if (($per_sku[(string) $r['sku']] ?? 0) > count($lines)) {
-                            self::button('approve_all', 'Approve all ' . (int) $per_sku[(string) $r['sku']] . ' for SKU', ['sku' => $r['sku']], 'button button-small');
+                        $sku_waiting = (int) ($per_sku[strtolower((string) $r['sku'])] ?? 0);
+                        if ($sku_waiting > count($lines)) {
+                            self::button('approve_all', 'Approve all ' . $sku_waiting . ' for SKU', ['sku' => $r['sku']], 'button button-small');
                         }
                         echo '</div>';
                     }
@@ -2030,7 +2041,12 @@ final class Admin
         self::guard('approve_all');
         $sku = isset($_POST['sku']) ? sanitize_text_field(wp_unslash((string) $_POST['sku'])) : '';
         $event = isset($_POST['event']) ? absint(wp_unslash($_POST['event'])) : 0;
-        $n = $event > 0 ? Runner::approve_sale($event) : Runner::approve_all($sku !== '' ? $sku : null);
+        $ids = isset($_POST['ids']) ? array_map('absint', explode(',', sanitize_text_field(wp_unslash((string) $_POST['ids'])))) : null;
+        if ($ids !== null) {
+            $n = Runner::approve_ids($ids); // a filtered view's own changes, never the rest
+        } else {
+            $n = $event > 0 ? Runner::approve_sale($event) : Runner::approve_all($sku !== '' ? $sku : null);
+        }
         if ($n <= 0) {
             self::back('activity', 'info', 'Nothing was waiting.');
         }

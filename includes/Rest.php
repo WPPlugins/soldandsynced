@@ -27,26 +27,11 @@ final class Rest
                 'challenge' => ['type' => 'string', 'required' => true, 'validate_callback' => [self::class, 'is_hex32']],
             ],
         ]);
-        register_rest_route(self::NS, '/approve', [
-            'methods' => 'POST',
-            'callback' => [self::class, 'approve'],
-            'permission_callback' => '__return_true', // public on purpose: the one-time code is the check, and it only approves one waiting sale
-            'args' => [
-                'event' => ['type' => 'integer', 'required' => true],
-                't' => ['type' => 'string', 'required' => true, 'validate_callback' => [self::class, 'is_hex32']],
-            ],
-        ]);
         register_rest_route(self::NS, '/tick', [
             'methods' => 'POST',
             'callback' => [self::class, 'tick'],
             'permission_callback' => [self::class, 'tick_allowed'],
         ]);
-    }
-
-    public static function approve(\WP_REST_Request $req): \WP_REST_Response
-    {
-        $n = Runner::approve_by_link((int) $req->get_param('event'), (string) $req->get_param('t'));
-        return $n < 0 ? new \WP_REST_Response(['error' => 'link_used_or_expired'], 403) : new \WP_REST_Response(['approved' => $n], 200);
     }
 
     public static function is_hex32($value): bool

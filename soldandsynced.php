@@ -3,7 +3,7 @@
  * Plugin Name:       Sold and Synced
  * Plugin URI:        https://soldandsynced.com
  * Description:       One sells. Sync the rest. Keeps stock straight across your WooCommerce store, Etsy shop and eBay store, matched by SKU.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.8
  * Requires PHP:      8.1
  * Author:            Sold and Synced
@@ -21,7 +21,7 @@ declare(strict_types=1);
 
 defined('ABSPATH') || exit;
 
-const SOLDANDSYNCED_VERSION = '1.0.0';
+const SOLDANDSYNCED_VERSION = '1.0.1';
 const SOLDANDSYNCED_MIN_PHP = '8.1';
 const SOLDANDSYNCED_MIN_WC = '10.4';
 define('SOLDANDSYNCED_FILE', __FILE__);

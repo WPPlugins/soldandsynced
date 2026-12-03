@@ -173,6 +173,7 @@ final class Oauth
         Tokens::save($provider, null);
         Settings::set_in('connected', $provider, null);
         Settings::set_in('auth_failing', $provider, null);
+        Settings::set_in('paused', $provider, null); // a new connection never starts paused
         if ($provider === 'ebay') {
             delete_option('soldandsynced_ebay_oos'); // it names the account and holds its setting, wrong for the next one
         }

@@ -307,7 +307,7 @@ final class Settings
 
     public static function site_secret(): ?string
     {
-        return Crypto::decrypt((string) get_option(self::SECRET, ''));
+        return Crypto::option(self::SECRET);
     }
 
     public static function set_site_secret(string $secret): void
@@ -318,7 +318,7 @@ final class Settings
     // the key the service made for this store at registration. it identifies the store, it unlocks nothing
     public static function site_key(): ?string
     {
-        return Crypto::decrypt((string) get_option(self::SITE_KEY, ''));
+        return Crypto::option(self::SITE_KEY);
     }
 
     public static function set_site_key(string $key): void
@@ -333,7 +333,7 @@ final class Settings
 
     public static function token(string $provider): ?array
     {
-        return Crypto::decrypt_array((string) get_option(self::TOKEN_PREFIX . $provider, ''));
+        return Crypto::option_array(self::TOKEN_PREFIX . $provider);
     }
 
     // access token, expiry and the possibly rotated wrapped refresh token land in one write

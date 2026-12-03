@@ -71,6 +71,22 @@ final class SkuJobs
         return $out;
     }
 
+    // the listing an accepted match still has to give this SKU, or null
+    public static function waiting_for(string $channel, string $sku): ?array
+    {
+        global $wpdb;
+        if (!self::ready()) {
+            return null;
+        }
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT remote_id, title FROM %i WHERE channel = %s AND sku = %s AND state IN ('queued', 'failed') ORDER BY id DESC LIMIT 1",
+            Schema::table('sku_jobs'),
+            $channel,
+            $sku
+        ), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
     public static function counts(): array
     {
         global $wpdb;

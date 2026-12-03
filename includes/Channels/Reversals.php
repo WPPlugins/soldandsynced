@@ -25,7 +25,7 @@ final class Reversals
         $at = Schema::table('actions');
         $et = Schema::table('events');
         $rows = (array) $wpdb->get_results($wpdb->prepare(
-            "SELECT a.event_id, a.target, a.sku, a.title, a.decision, a.remote_id, a.state FROM %i a JOIN %i e ON e.id = a.event_id WHERE e.origin = %s AND e.order_ref = %s AND a.state IN ('applied', 'pending', 'retry')",
+            "SELECT a.event_id, a.target, a.sku, a.title, a.decision, a.remote_id, a.state FROM %i a JOIN %i e ON e.id = a.event_id WHERE e.origin = %s AND e.order_ref = %s AND a.state IN ('applied', 'pending', 'retry', 'waiting')",
             $at,
             $et,
             $origin,
@@ -37,12 +37,12 @@ final class Reversals
         $n = Alerts::name($origin);
         if ($how === 'cancelled') {
             foreach ($rows as $r) {
-                if (!in_array((string) $r['state'], ['pending', 'retry'], true)) {
+                if (!in_array((string) $r['state'], ['pending', 'retry', 'waiting'], true)) {
                     continue;
                 }
                 // under the SKU lock, as a Runner on that SKU may be about to act on it
                 $closed = Lock::with('sku:' . strtolower(trim((string) $r['sku'])), static fn() => $wpdb->query($wpdb->prepare(
-                    "UPDATE %i SET state = 'skipped', next_attempt_at = NULL, last_error = %s, updated_at = %s WHERE event_id = %d AND target = %s AND state IN ('pending', 'retry')",
+                    "UPDATE %i SET state = 'skipped', next_attempt_at = NULL, last_error = %s, updated_at = %s WHERE event_id = %d AND target = %s AND state IN ('pending', 'retry', 'waiting')",
                     $at,
                     'the order was cancelled before it synced',
                     gmdate('Y-m-d H:i:s'),

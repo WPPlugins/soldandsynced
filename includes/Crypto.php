@@ -11,18 +11,36 @@ final class Crypto
 {
     private const PREFIX = 'v1:';
 
-    // set by tests only, production derives the key from wp_salt()
+    // set by tests only, production derives the key from the salts
     public static ?string $key_override = null;
+
+    // the last decrypt() needed an older key
+    private static bool $stale = false;
 
     private static function key(): string
     {
+        return self::keys()[0];
+    }
+
+    // the current key first. wp_salt() is filterable and some security plugins rotate it, so the wp-config constants
+    // come first and the filtered salt only reads what older versions saved
+    private static function keys(): array
+    {
         if (self::$key_override !== null) {
-            return hash('sha256', self::$key_override, true);
+            return [hash('sha256', self::$key_override, true)];
         }
-        if (!function_exists('wp_salt')) {
+        $keys = [];
+        if (self::keys_in_config()) {
+            // the same bytes an unfiltered wp_salt() gives, so what stores saved before reads as it is
+            $keys[] = hash('sha256', constant('AUTH_KEY') . constant('AUTH_SALT') . constant('SECURE_AUTH_KEY') . constant('SECURE_AUTH_SALT') . '|soldandsynced|v1', true);
+        }
+        if (function_exists('wp_salt')) {
+            $keys[] = hash('sha256', wp_salt('auth') . wp_salt('secure_auth') . '|soldandsynced|v1', true);
+        }
+        if ($keys === []) {
             throw new \RuntimeException('WordPress salts are not loaded yet'); // never fall back to a fixed key
         }
-        return hash('sha256', wp_salt('auth') . wp_salt('secure_auth') . '|soldandsynced|v1', true);
+        return array_values(array_unique($keys));
     }
 
     // the salts must be real constants in wp-config.php, not stored in the database and not placeholders
@@ -49,6 +67,7 @@ final class Crypto
 
     public static function decrypt(?string $stored): ?string
     {
+        self::$stale = false;
         if ($stored === null || $stored === '' || strncmp($stored, self::PREFIX, strlen(self::PREFIX)) !== 0) {
             return null;
         }
@@ -60,12 +79,52 @@ final class Crypto
         $tag = substr($raw, 12, 16);
         $ct = substr($raw, 28);
         try {
-            $key = self::key();
+            $keys = self::keys();
         } catch (\RuntimeException $e) {
             return null;
         }
-        $plain = openssl_decrypt($ct, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, 'soldandsynced');
-        return $plain === false ? null : $plain;
+        foreach ($keys as $i => $key) {
+            $plain = openssl_decrypt($ct, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, 'soldandsynced');
+            if ($plain !== false) {
+                self::$stale = $i > 0;
+                return $plain;
+            }
+        }
+        return null;
+    }
+
+    // a secret saved under an older key is saved again under the current one, before a salt rotation strands it
+    public static function option(string $name): ?string
+    {
+        $stored = (string) get_option($name, '');
+        $plain = self::decrypt($stored);
+        if ($plain !== null && self::$stale) {
+            self::resave($name, $stored, self::encrypt($plain));
+        }
+        return $plain;
+    }
+
+    public static function option_array(string $name): ?array
+    {
+        $plain = self::option($name);
+        if ($plain === null) {
+            return null;
+        }
+        $data = json_decode($plain, true, 16, JSON_BIGINT_AS_STRING);
+        return is_array($data) ? $data : null;
+    }
+
+    // only while the row still holds what was read, so a token another request just refreshed is never put back
+    private static function resave(string $name, string $was, string $now): void
+    {
+        global $wpdb;
+        try {
+            if ((int) $wpdb->update($wpdb->options, ['option_value' => $now], ['option_name' => $name, 'option_value' => $was]) > 0 && function_exists('wp_cache_delete')) {
+                wp_cache_delete($name, 'options');
+            }
+        } catch (\Throwable $e) {
+            // the old key still reads it next time
+        }
     }
 
     public static function encrypt_array(array $data): string
